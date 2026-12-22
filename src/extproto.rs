@@ -15,6 +15,7 @@ pub(crate) const MAX_TABS: usize = 8;
 pub(crate) const MAX_ACTIONS: usize = 3;
 pub(crate) const MAX_ROWS: usize = 100;
 pub(crate) const MAX_SECTIONS: usize = 4;
+pub(crate) const MAX_TILES: usize = 2;
 pub(crate) const MAX_META: usize = 6;
 pub(crate) const MAX_NOTES: usize = 5;
 pub(crate) const MAX_BUTTONS: usize = 4;
@@ -325,6 +326,17 @@ pub(crate) struct Row {
     pub(crate) sub: String,
     pub(crate) mark: bool,
     pub(crate) tone: Tone,
+    /// How much of the row is filled behind its text, 0 to 1 (on a page with tiles).
+    pub(crate) bar: Option<f32>,
+}
+
+/// A number to read at a glance, left of the rows. The first one is drawn big.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Tile {
+    pub(crate) label: String,
+    pub(crate) value: String,
+    pub(crate) sub: String,
+    pub(crate) tone: Tone,
 }
 
 /// The colour of a row's `sub` text and the dot before it.
@@ -366,6 +378,8 @@ pub(crate) struct SlideMsg {
     pub(crate) back: bool,
     /// A card at the top of the page with a picture (the Settings panel).
     pub(crate) hero: Option<Hero>,
+    /// The carousel's slide only.
+    pub(crate) tiles: Vec<Tile>,
     pub(crate) foot: String,
 }
 
@@ -469,6 +483,22 @@ fn parse_buttons(v: &Value, key: &str, max: usize) -> Vec<Button> {
         .collect()
 }
 
+fn parse_tone(v: &Value) -> Tone {
+    match v.get("tone").and_then(Value::as_str) {
+        Some("good") => Tone::Good,
+        Some("warn") => Tone::Warn,
+        Some("muted") => Tone::Muted,
+        _ => Tone::None,
+    }
+}
+
+fn parse_tiles(v: &Value) -> Vec<Tile> {
+    items(v, "tiles", MAX_TILES)
+        .map(|t| Tile { label: clip(t.get("label"), LEN_SHORT, false), value: clip(t.get("value"), LEN_LABEL, false), sub: clip(t.get("sub"), LEN_SUB, false), tone: parse_tone(t) })
+        .filter(|t| !t.value.is_empty())
+        .collect()
+}
+
 fn parse_rows(v: &Value, key: &str, room: usize) -> Vec<Row> {
     items(v, key, room)
         .filter_map(|r| {
@@ -478,12 +508,8 @@ fn parse_rows(v: &Value, key: &str, room: usize) -> Vec<Row> {
                 text: clip(r.get("text"), LEN_ROW, false),
                 sub: clip(r.get("sub"), LEN_SUB, false),
                 mark: r.get("mark").and_then(Value::as_bool).unwrap_or(false),
-                tone: match r.get("tone").and_then(Value::as_str) {
-                    Some("good") => Tone::Good,
-                    Some("warn") => Tone::Warn,
-                    Some("muted") => Tone::Muted,
-                    _ => Tone::None,
-                },
+                tone: parse_tone(r),
+                bar: r.get("bar").and_then(Value::as_f64).map(|b| b.clamp(0.0, 1.0) as f32),
             })
         })
         .collect()
@@ -557,6 +583,7 @@ fn parse_slide(v: &Value) -> Option<SlideMsg> {
         stepper,
         back: v.get("back").and_then(Value::as_bool).unwrap_or(false),
         hero: parse_hero(v),
+        tiles: parse_tiles(v),
         foot: clip(v.get("foot"), LEN_LINE, false),
     })
 }
@@ -1128,6 +1155,24 @@ mod hero_tests {
         assert_eq!(h.sub, "ab c");
         for bad in [serde_json::json!("hero"), serde_json::json!(7), serde_json::json!(null)] {
             assert!(slide(bad).hero.is_none());
+        }
+    }
+
+    #[test]
+    fn tiles_and_bars_are_clipped() {
+        let read = |j: serde_json::Value| match parse(j.to_string().as_bytes()) {
+            Parsed::Msg(FromExt::Slide(s)) => s,
+            other => panic!("{other:?}"),
+        };
+        let s = read(serde_json::json!({"t": "slide", "rev": 1,
+            "tiles": [{"label": "l".repeat(99), "value": "v".repeat(99), "sub": "s".repeat(99), "tone": "warn"}, {"value": "2"}, {"value": "3"}],
+            "rows": [{"id": "a", "bar": 7}, {"id": "b", "bar": -1}, {"id": "c", "bar": "x"}, {"id": "d", "bar": 0.5}]}));
+        assert_eq!(s.tiles.len(), MAX_TILES);
+        let t = &s.tiles[0];
+        assert_eq!((t.label.len(), t.value.len(), t.sub.len(), t.tone), (LEN_SHORT, LEN_LABEL, LEN_SUB, Tone::Warn));
+        assert_eq!(s.sections[0].rows.iter().map(|r| r.bar).collect::<Vec<_>>(), [Some(1.0), Some(0.0), None, Some(0.5)]);
+        for bad in [serde_json::json!("x"), serde_json::json!([7, null, {"label": "no value"}])] {
+            assert!(read(serde_json::json!({"t": "slide", "rev": 1, "tiles": bad})).tiles.is_empty());
         }
     }
 

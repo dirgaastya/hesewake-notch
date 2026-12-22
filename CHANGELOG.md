@@ -4,6 +4,14 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/), versi mengikut
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-22
+
+### Added
+- **Extension**: halaman extension bisa tampil seperti dashboard. `tiles` menaruh sampai dua angka besar di kiri, dan `bar` mengisi latar baris seperti kedalaman order book (lihat `docs/extensions.md`). Extension lama tidak berubah.
+
+### Fixed
+- **Extension**: teks kaki halaman tidak lagi menimpa titik navigasi.
+
 ## [0.16.0] - 2026-11-18
 
 ### Added

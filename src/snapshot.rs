@@ -2892,6 +2892,32 @@ fn the_panel_and_the_slide_are_one_look() {
     assert_eq!(ext_sent(&a).last(), Some(&json!({"t": "visible", "on": false})));
 }
 
+fn ext_tiles(rows: usize) -> serde_json::Value {
+    serde_json::json!({
+        "t": "slide", "rev": 1, "title": "Mar|ket",
+        "tabs": [{"id": "all", "label": "Offers", "count": rows}, {"id": "mine", "label": "Mine"}], "tab": "all",
+        "actions": [{"id": "refresh", "label": "Refresh"}],
+        "tiles": [{"label": "Best discount", "value": "20%", "sub": "8 offers, 15:40"}, {"label": "Yours", "value": "#3", "tone": "warn"}],
+        "rows": (0..rows).map(|i| serde_json::json!({"id": i.to_string(), "text": format!("{}%", 20 - i), "sub": "$99,500 left", "tone": if i == 2 { "warn" } else { "good" }, "bar": 1.0 - i as f64 * 0.1})).collect::<Vec<_>>(),
+        "message": "Nobody is selling here right now"
+    })
+}
+
+#[test]
+fn a_page_with_tiles_keeps_its_rows_beside_them() {
+    let mut a = ext_showing(ext_tiles(6));
+    let rows = |a: &App| a.ext.list[0].view.hits.borrow().iter().filter_map(|h| if let extslide::ExtHit::Row(id) = &h.4 { Some((h.0, h.1 + h.3, id.clone())) } else { None }).collect::<Vec<_>>();
+    let r = rows(&a);
+    assert_eq!(r.len(), 4);
+    assert!(r.iter().all(|r| r.0 > LX + 100.0 && r.1 < EXP_H - 20.0), "right of the tiles, above the dots: {r:?}");
+    assert!(ext_click_on(&mut a, &extslide::ExtHit::Row("3".into())));
+    assert_eq!(ext_sent(&a).last(), Some(&serde_json::json!({"t": "row", "id": "3"})));
+    assert!(a.ext_wheel(true) && a.ext_wheel(true) && !a.ext_wheel(true), "six rows, four fit");
+    ext_draw(&mut a);
+    assert_eq!(rows(&a).last().unwrap().2, "5");
+    assert!(rows(&ext_showing(ext_tiles(0))).is_empty());
+}
+
 /// The extension slide in the snapshot folder, for a look by eye.
 #[test]
 fn snap_extension_slide() {
@@ -2899,6 +2925,9 @@ fn snap_extension_slide() {
         for (name, j) in [("list", ext_issues()), ("detail", ext_ticket())] {
             shot(&format!("ext-{name}"), s, |a| ext_setup(a, j));
         }
+    }
+    for (name, n) in [("tiles", 6), ("tiles-empty", 0)] {
+        shot(&format!("ext-{name}"), 2.0, |a| ext_setup(a, ext_tiles(n)));
     }
     shot("ext-setup", 1.0, |a| ext_setup(a, serde_json::json!({"t": "slide", "rev": 1, "state": "setup", "message": "The tracker is not set up yet", "setup_label": "Open settings"})));
     shot("ext-not-running", 1.0, |a| {

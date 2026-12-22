@@ -151,6 +151,7 @@ what it had; there is no patching). `rev` is a number that grows, counted across
   (below); then the notch does it on the click and shows a short "Copied" mark for `copy`.
 - `rows`: at most 100. `mark` draws the "new" dot. `tone` (`good`, `warn` or `muted`) colours the row's `sub` text and puts a dot before it (green, amber, grey). The notch scrolls the list itself.
 - `hero`: a card at the top of the page, in the Settings panel: `{ "title": "Song", "sub": "Artist", "text": "Phone 1 - Playing", "image": { "mime": "image/jpeg", "data": "<standard base64>" } }`. The picture is PNG or JPEG of at most 48 KiB (decoded), drawn as a square from its middle; keep it small (about 150 px) so the whole page stays under the 64 KiB frame. Without a usable picture the card shows a plain tile. The carousel's slide does not draw a hero.
+- `tiles`: at most 2 numbers to read at a glance, for a page that works like a dashboard: `{ "label": "Best price", "value": "20%", "sub": "8 offers", "tone": "good" }`. They stand left of the rows, the first one big (with its `sub`), the second on one line under it; `tone` colours the value. The rows beside them are lower and narrower (about 25 characters of `text` and 12 of `sub` fit), and a row may carry `bar`, 0 to 1: how much of the row is filled behind its text, like the depth of an order book. With `state: "empty"` the tiles stay and `message` takes the place of the rows. The carousel's slide draws them, the Settings panel does not; an older notch ignores them and shows the plain rows, so do not put anything only in a tile that the user cannot do without.
 - `sections`: instead of `rows`, at most 4 groups `{ "title": "Worked on", "rows": [...] }` (100 rows in all), each with
   its own heading. Use it for a page that has more than one list, such as a daily summary.
 - `stepper`: `{ "label": "2026-10-31", "prev": true, "next": false }` draws previous / next arrows around a label in the
@@ -232,6 +233,7 @@ row sub: 40, button labels: 16).
 | Messages per second | 10 (the rest are dropped) |
 | Tabs / header actions / rows (all sections together) | 8 / 3 / 100 |
 | Detail meta / notes / buttons | 6 / 5 / 4 |
+| Tiles | 2; label 24, value 16, sub 40 characters |
 | Matrix | 100 x 100 |
 | Hero picture | 48 KiB decoded; hero lines 80 characters |
 | Text box | 40 characters |
