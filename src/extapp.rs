@@ -874,7 +874,7 @@ mod tests {
         let mut s = state_with("shower", &whoami());
         let now = Instant::now();
         let id = || "shower".to_string();
-        let slide = |rev| FromExt::Slide(crate::extproto::SlideMsg { rev, title: "T".into(), state: crate::extproto::State::Ready, message: String::new(), setup_label: String::new(), tabs: vec![], tab: String::new(), actions: vec![], sections: vec![], stepper: None, back: false, hero: None, foot: String::new() });
+        let slide = |rev| FromExt::Slide(crate::extproto::SlideMsg { rev, title: "T".into(), state: crate::extproto::State::Ready, message: String::new(), setup_label: String::new(), tabs: vec![], tab: String::new(), actions: vec![], sections: vec![], stepper: None, back: false, hero: None, tiles: vec![], foot: String::new() });
         let out = s.apply(vec![Evt::Connected { id: id() }, Evt::Msg { id: id(), msg: slide(1) }, Evt::Msg { id: id(), msg: FromExt::Badge(true) }, Evt::Msg { id: id(), msg: FromExt::Status("Syncing".into()) }], &[], now);
         assert!(out.contains(&Out::Redraw));
         let e = s.find("shower").unwrap();

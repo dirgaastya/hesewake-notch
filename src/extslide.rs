@@ -5,7 +5,7 @@
 #![allow(dead_code)] // wired up in the next steps of the extension host
 
 use super::*;
-use crate::extproto::{self as proto, Button, DetailMsg, Row, SlideMsg, State, Stepper};
+use crate::extproto::{self as proto, Button, DetailMsg, Row, SlideMsg, State, Stepper, Tile, Tone};
 use std::cell::RefCell;
 
 const ROW_P: f32 = 26.0;
@@ -16,7 +16,13 @@ const Y_TABS: f32 = 38.0;
 const TAB_H: f32 = 20.0;
 const Y_ROWS: f32 = 38.0;
 const Y_ROWS_TABS: f32 = 62.0;
-const Y_FOOT: f32 = 148.0;
+/// Above the navigation dots, which start at 157.
+const Y_FOOT: f32 = 143.0;
+/// A page with tiles: the column of the tiles, the gap to the rows, and the lower rows beside it.
+const TILE_W: f32 = 128.0;
+const TILE_GAP: f32 = 8.0;
+const TROW_P: f32 = 20.0;
+const TROW_H: f32 = 18.0;
 const Y_BODY: f32 = 42.0;
 const LINE_P: f32 = 15.0;
 const Y_BUTTONS: f32 = 118.0;
@@ -88,25 +94,87 @@ fn items(s: &SlideMsg) -> Vec<Item<'_>> {
     v
 }
 
-/// How many list items fit under the header (one fewer line of them when there are tabs).
 /// The rows of a page in the order they are drawn, sections one after the other.
 pub(crate) fn rows_of(s: &SlideMsg) -> Vec<&Row> {
     s.sections.iter().flat_map(|sec| sec.rows.iter()).collect()
 }
 
-fn visible_items(tabs: bool) -> usize {
-    if tabs {
-        3
-    } else {
-        4
+/// How many list items fit under the header (one fewer line of them when there are tabs).
+fn visible_items(s: &SlideMsg) -> usize {
+    3 + usize::from(s.tabs.is_empty()) + usize::from(!s.tiles.is_empty())
+}
+
+fn tone_col(t: Tone) -> Option<[u8; 3]> {
+    match t {
+        Tone::Good => Some([100, 215, 140]),
+        Tone::Warn => Some([255, 195, 80]),
+        Tone::Muted => Some(TEXT_FAINT),
+        Tone::None => None,
     }
 }
 
-fn scrollbar(g: &mut Gfx, ox: f32, y0: f32, shown: usize, total: usize, first: usize, al: f32) {
+fn fit(g: &mut Gfx, s: &str, size: f32, bold: bool, maxw: f32) -> String {
+    if g.width_ex(s, size, bold) <= maxw {
+        return s.to_string();
+    }
+    g.text.as_mut().map_or_else(String::new, |t| t.ellipsize(s, size, bold, maxw))
+}
+
+/// The column of numbers left of the rows: the first one big, the second one line under it.
+fn draw_tiles(g: &mut Gfx, tiles: &[Tile], y0: f32, bottom: f32, ox: f32, al: f32) {
+    let (x, w) = (LX + ox, TILE_W - 20.0);
+    let small = if tiles.len() > 1 { 22.0 } else { 0.0 };
+    if let Some(t) = tiles.first() {
+        let h = bottom - y0 - if small > 0.0 { small + 3.0 } else { 0.0 };
+        let c = g.acc.deep;
+        g.fill(&rrect(x, y0, TILE_W, h, 10.0), &paint(c[0], c[1], c[2], 0.30 * al));
+        let top = y0 + (h - 45.0) / 2.0;
+        let (label, sub) = (fit(g, &t.label, 10.5, false, w), fit(g, &t.sub, 10.5, false, w));
+        g.txt(&label, x + 10.0, top, 10.5, TEXT_DIM, al, w);
+        // a long number gets smaller before it is cut
+        let size = [20.0, 17.0, 14.0].into_iter().find(|&z| g.width_ex(&t.value, z, true) <= w).unwrap_or(13.0);
+        let value = fit(g, &t.value, size, true, w);
+        g.txtb(&value, x + 10.0, top + 10.0 + (20.0 - size) / 2.0, size, tone_col(t.tone).unwrap_or([255, 255, 255]), al, w + 2.0);
+        g.txt(&sub, x + 10.0, top + 32.0, 10.5, TEXT_DIM, al, w);
+    }
+    if let Some(t) = tiles.get(1) {
+        let y = bottom - small;
+        g.fill(&rrect(x, y, TILE_W, small, 8.0), &paint(255, 255, 255, 0.08 * al));
+        let value = fit(g, &t.value, 12.0, true, w * 0.6);
+        let vw = g.width_ex(&value, 12.0, true);
+        let label = fit(g, &t.label, 10.5, false, w - vw - 6.0);
+        g.txt(&label, x + 10.0, y + ty(small, 10.5), 10.5, TEXT_DIM, al, w - vw);
+        g.txtb(&value, x + TILE_W - 10.0 - vw, y + ty(small, 12.0), 12.0, tone_col(t.tone).unwrap_or([255, 255, 255]), al, vw + 2.0);
+    }
+}
+
+/// A row beside the tiles: its bar fills it from the left behind the text, like the depth of an order book.
+fn tile_row(g: &mut Gfx, r: &Row, rect: (f32, f32, f32, f32), hot: bool, ox: f32, al: f32) {
+    let (x, y, w, h) = (rect.0 + ox, rect.1, rect.2, rect.3);
+    let c = g.acc.bright;
+    g.fill(&rrect(x, y, w, h, 6.0), &paint(255, 255, 255, if hot { 0.14 } else { 0.06 } * al));
+    if let Some(b) = r.bar.filter(|b| *b > 0.0) {
+        let c = if r.tone == Tone::Warn { [255, 195, 80] } else { c };
+        g.fill(&rrect(x, y, (w * b).max(12.0), h, 6.0), &paint(c[0], c[1], c[2], if hot { 0.34 } else { 0.24 } * al));
+    }
+    let mut tx = x + 9.0;
+    if let Some(c) = tone_col(r.tone).or(r.mark.then_some(c)) {
+        g.circle(tx + 2.5, y + h / 2.0, 2.5, &paint(c[0], c[1], c[2], al));
+        tx += 11.0;
+    }
+    let sub = fit(g, &r.sub, 11.0, false, w * 0.5);
+    let sw = g.width(&sub, 11.0);
+    g.txt(&sub, x + w - 9.0 - sw, y + ty(h, 11.0), 11.0, TEXT_DIM, al, sw + 2.0);
+    let maxw = x + w - 9.0 - sw - 8.0 - tx;
+    let text = fit(g, &r.text, 12.0, true, maxw);
+    g.txtb(&text, tx, y + ty(h, 12.0), 12.0, [255, 255, 255], al, maxw + 2.0);
+}
+
+fn scrollbar(g: &mut Gfx, ox: f32, y0: f32, pitch: f32, shown: usize, total: usize, first: usize, al: f32) {
     if total <= shown {
         return;
     }
-    let th = shown as f32 * ROW_P - (ROW_P - ROW_H);
+    let th = shown as f32 * pitch - 2.0;
     let thumb = (th * shown as f32 / total as f32).max(14.0);
     let ty0 = y0 + (th - thumb) * first as f32 / (total - shown) as f32;
     g.fill(&rrect(RX - 4.0 + ox, y0, 3.0, th, 1.5), &paint(255, 255, 255, 0.10 * al));
@@ -303,13 +371,13 @@ impl App {
                 e.view.live_anim.set(true);
                 return skeleton(g, self.t, ox, al);
             }
-            State::Empty => return centered(g, &hits, cur, if s.message.is_empty() { tr("Nothing here") } else { &s.message }, "", None, ox, al),
+            State::Empty if s.tiles.is_empty() => return centered(g, &hits, cur, if s.message.is_empty() { tr("Nothing here") } else { &s.message }, "", None, ox, al),
             State::Error => return centered(g, &hits, cur, &s.message, "", Some((tr("Retry"), ExtHit::Retry)), ox, al),
             State::Setup => {
                 let label = if s.setup_label.is_empty() { tr("Open settings") } else { &s.setup_label };
                 return centered(g, &hits, cur, &s.message, "", Some((label, ExtHit::Setup)), ox, al);
             }
-            State::Ready => {}
+            State::Ready | State::Empty => {}
         }
         let tabs = !s.tabs.is_empty();
         if tabs {
@@ -354,9 +422,36 @@ impl App {
             }
         }
         let list = items(s);
-        let (n, y0) = (visible_items(tabs), if tabs { Y_ROWS_TABS } else { Y_ROWS });
+        let (n, y0) = (visible_items(s), if tabs { Y_ROWS_TABS } else { Y_ROWS });
         let first = e.view.scroll.min(list.len().saturating_sub(n));
         let w = CW - if list.len() > n { 8.0 } else { 0.0 };
+        if !s.tiles.is_empty() {
+            draw_tiles(g, &s.tiles, y0, y0 + n as f32 * TROW_P - 2.0, ox, al);
+            let left = TILE_W + TILE_GAP;
+            let (x, w) = (LX + left, w - left);
+            if list.is_empty() || s.state == State::Empty {
+                let line = if s.message.is_empty() { tr("Nothing here") } else { &s.message };
+                let lines = wrap_lines(g, line, 12.0, w - 24.0);
+                let k = lines.len().min(4);
+                let top = y0 + (n as f32 * TROW_P - k as f32 * LINE_P) / 2.0;
+                for (i, l) in lines.iter().take(k).enumerate() {
+                    g.txt_c(l, x + w / 2.0 + ox, top + i as f32 * LINE_P, 12.0, TEXT_DIM, al, w, false);
+                }
+                return self.draw_foot(g, e, &s.foot, ox, al);
+            }
+            for (vi, it) in list.iter().skip(first).take(n).enumerate() {
+                let rect = (x, y0 + vi as f32 * TROW_P, w, TROW_H);
+                match it {
+                    Item::Head(t) => g.txtb(t, x + 2.0 + ox, rect.1 + ty(TROW_H, 10.5), 10.5, TEXT_FAINT, al, w),
+                    Item::Row(r) => {
+                        tile_row(g, r, rect, over(cur, rect), ox, al);
+                        hits.add(rect, ExtHit::Row(r.id.clone()));
+                    }
+                }
+            }
+            scrollbar(g, ox, y0, TROW_P, n, list.len(), first, al);
+            return self.draw_foot(g, e, &s.foot, ox, al);
+        }
         for (vi, it) in list.iter().skip(first).take(n).enumerate() {
             let y = y0 + vi as f32 * ROW_P;
             match it {
@@ -389,7 +484,7 @@ impl App {
                 }
             }
         }
-        scrollbar(g, ox, y0, n, list.len(), first, al);
+        scrollbar(g, ox, y0, ROW_P, n, list.len(), first, al);
         self.draw_foot(g, e, &s.foot, ox, al);
     }
 
@@ -529,7 +624,7 @@ impl App {
             Some((detail_lines(g, d).len(), detail_room(!d.buttons.is_empty())))
         } else {
             let s = e.slide.as_ref().filter(|s| s.state == State::Ready)?;
-            Some((items(s).len(), visible_items(!s.tabs.is_empty())))
+            Some((items(s).len(), visible_items(s)))
         }
     }
 
